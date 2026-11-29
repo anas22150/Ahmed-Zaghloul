@@ -1,0 +1,97 @@
+name: Build Website and Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "ahmed-zaghloul-build"
+  cancel-in-progress: false
+
+jobs:
+  prepare-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check and extract both ZIP projects
+        shell: bash
+        run: |
+          set -e
+          test -f Ahmed-Zaghloul-Website.zip || { echo "Missing Ahmed-Zaghloul-Website.zip in repository root"; exit 1; }
+          test -f Ahmed-Zaghloul-Android-Source.zip || { echo "Missing Ahmed-Zaghloul-Android-Source.zip in repository root"; exit 1; }
+
+          mkdir -p extracted/website extracted/android
+          unzip -q Ahmed-Zaghloul-Website.zip -d extracted/website
+          unzip -q Ahmed-Zaghloul-Android-Source.zip -d extracted/android
+
+          test -f extracted/website/ahmed_zaghloul_website/index.html
+          test -f extracted/android/ahmed_zaghloul_platform/package.json
+          test -f extracted/android/ahmed_zaghloul_platform/www/index.html
+
+          mkdir -p site
+          cp -R extracted/website/ahmed_zaghloul_website/. site/
+          echo "Website and Android source ZIP files extracted successfully."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android project dependencies
+        working-directory: extracted/android/ahmed_zaghloul_platform
+        run: npm install
+
+      - name: Generate Android project
+        working-directory: extracted/android/ahmed_zaghloul_platform
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: extracted/android/ahmed_zaghloul_platform/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ahmed-zaghloul-apk
+          path: extracted/android/ahmed_zaghloul_platform/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload website for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy-website:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: prepare-and-build
+    steps:
+      - name: Deploy website to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
