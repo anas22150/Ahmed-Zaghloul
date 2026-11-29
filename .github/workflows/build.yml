@@ -55,6 +55,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
 
       - name: Install Android project dependencies
         working-directory: extracted/android/ahmed_zaghloul_platform
@@ -95,3 +100,4 @@ jobs:
       - name: Deploy website to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        
