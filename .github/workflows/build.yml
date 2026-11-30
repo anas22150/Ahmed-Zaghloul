@@ -3,7 +3,9 @@ name: Build Website and Android APK
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -11,77 +13,149 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
-  build:
+
+  # =========================
+  # BUILD ANDROID APK
+  # =========================
+  build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP files
-        run: |
-          set -e
-          mkdir -p extracted/website extracted/android site
-          unzip -q Ahmed-Zaghloul-Website.zip -d extracted/website
-          unzip -q Ahmed-Zaghloul-Android-Source.zip -d extracted/android
-
-          cp -R extracted/website/ahmed_zaghloul_website/. site/
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Java
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: ''
 
-      - name: Install Android SDK packages
+      - name: Extract Android Source
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          if [ ! -f "Ahmed-Zaghloul-Android-Source.zip" ]; then
+            echo "Android ZIP file not found!"
+            exit 1
+          fi
 
-      - name: Install dependencies
-        working-directory: extracted/android/ahmed_zaghloul_platform
-        run: npm install
+          mkdir -p android_source
+          unzip -q Ahmed-Zaghloul-Android-Source.zip -d android_source
 
-      - name: Generate Android project
-        working-directory: extracted/android/ahmed_zaghloul_platform
+      - name: Locate Android Project
         run: |
-          npx cap add android
+          PROJECT_DIR=$(find android_source -name package.json -type f -print -quit | xargs dirname)
+
+          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/package.json" ]; then
+            echo "package.json not found in Android source ZIP!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "Android project: $PROJECT_DIR"
+
+      - name: Install Node Dependencies
+        working-directory: android_source
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare Capacitor Android
+        working-directory: android_source
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
           npx cap sync android
 
       - name: Build APK
-        working-directory: extracted/android/ahmed_zaghloul_platform/android
+        working-directory: android_source
         run: |
+          cd "$PROJECT_DIR/android"
+
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ahmed-zaghloul-apk
-          path: extracted/android/ahmed_zaghloul_platform/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android_source/**/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Upload website
+
+  # =========================
+  # DEPLOY WEBSITE
+  # =========================
+  deploy-website:
+    name: Deploy Website
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Extract Website
+        run: |
+          if [ ! -f "Ahmed-Zaghloul-Website.zip" ]; then
+            echo "Website ZIP file not found!"
+            exit 1
+          fi
+
+          mkdir -p website_source
+          unzip -q Ahmed-Zaghloul-Website.zip -d website_source
+
+          INDEX_FILE=$(find website_source -name index.html -type f -print -quit)
+
+          if [ -z "$INDEX_FILE" ]; then
+            echo "index.html not found in Website ZIP!"
+            exit 1
+          fi
+
+          WEBSITE_DIR=$(dirname "$INDEX_FILE")
+
+          mkdir -p site
+          cp -a "$WEBSITE_DIR"/. site/
+
+          echo "Website extracted successfully."
+
+      - name: Upload Website
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-    steps:
-      - name: Deploy website
+      - name: Deploy to GitHub Pages
+        id: deployment
         uses: actions/deploy-pages@v4
         
