@@ -1,10 +1,9 @@
+
 name: Build Website and Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -12,37 +11,24 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "ahmed-zaghloul-build"
-  cancel-in-progress: false
-
 jobs:
-  prepare-and-build:
+  build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check and extract both ZIP projects
-        shell: bash
+      - name: Extract ZIP files
         run: |
           set -e
-          test -f Ahmed-Zaghloul-Website.zip || { echo "Missing Ahmed-Zaghloul-Website.zip in repository root"; exit 1; }
-          test -f Ahmed-Zaghloul-Android-Source.zip || { echo "Missing Ahmed-Zaghloul-Android-Source.zip in repository root"; exit 1; }
-
-          mkdir -p extracted/website extracted/android
+          mkdir -p extracted/website extracted/android site
           unzip -q Ahmed-Zaghloul-Website.zip -d extracted/website
           unzip -q Ahmed-Zaghloul-Android-Source.zip -d extracted/android
 
-          test -f extracted/website/ahmed_zaghloul_website/index.html
-          test -f extracted/android/ahmed_zaghloul_platform/package.json
-          test -f extracted/android/ahmed_zaghloul_platform/www/index.html
-
-          mkdir -p site
           cp -R extracted/website/ahmed_zaghloul_website/. site/
-          echo "Website and Android source ZIP files extracted successfully."
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -51,12 +37,19 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android project dependencies
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install dependencies
         working-directory: extracted/android/ahmed_zaghloul_platform
         run: npm install
 
@@ -66,33 +59,29 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Build debug APK
+      - name: Build APK
         working-directory: extracted/android/ahmed_zaghloul_platform/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ahmed-zaghloul-apk
           path: extracted/android/ahmed_zaghloul_platform/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30
 
-      - name: Upload website for GitHub Pages
+      - name: Upload website
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
-  deploy-website:
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: prepare-and-build
     steps:
-      - name: Deploy website to GitHub Pages
-        id: deployment
+      - name: Deploy website
         uses: actions/deploy-pages@v4
         
