@@ -34,7 +34,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -57,7 +57,6 @@ jobs:
           unzip -q Ahmed-Zaghloul-Android-Source.zip -d android_source
 
           echo "Android source extracted."
-          echo "Files found:"
           find android_source -maxdepth 3 -type f | head -100
 
       - name: Locate Android Project
@@ -67,7 +66,6 @@ jobs:
 
           if [ -z "$PACKAGE_FILE" ]; then
             echo "ERROR: package.json not found!"
-            echo "Contents of Android source:"
             find android_source -maxdepth 5 -type f
             exit 1
           fi
@@ -76,8 +74,7 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project found at:"
-          echo "$PROJECT_DIR"
+          echo "Project found at: $PROJECT_DIR"
 
       - name: Install Node Dependencies
         run: |
@@ -98,6 +95,11 @@ jobs:
           fi
 
           npx cap sync android
+
+      - name: Verify Java Version
+        run: |
+          java -version
+          javac -version
 
       - name: Build Android APK
         run: |
@@ -171,7 +173,6 @@ jobs:
 
           if [ -z "$INDEX_FILE" ]; then
             echo "ERROR: index.html not found in Website ZIP!"
-            echo "Website ZIP contents:"
             find website_source -maxdepth 5 -type f
             exit 1
           fi
@@ -183,7 +184,6 @@ jobs:
           cp -a "$WEBSITE_DIR"/. site/
 
           echo "Website extracted successfully."
-          echo "Website files:"
           ls -la site
 
       - name: Upload Website Artifact
